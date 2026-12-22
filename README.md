@@ -69,9 +69,11 @@ The plugin passes one service at a time. The policies read:
 | `require_restricted_vpc_egress` | boolean | `true` | `cloudrun_restrict_vpc_egress` |
 | `allowed_vpc_egress_settings` | array of string | `["ALL_TRAFFIC"]` | `cloudrun_restrict_vpc_egress` |
 
-**The agent does not load `data.json` from OCI bundles.** Every agent config's `policy_data` must
-mirror `policies/data.json`, or the policies see no parameters and report nothing. The plugin
-README has a `policy_data` block with these defaults.
+Mirror every key of `policies/data.json` in each agent config's `policy_data`, which overrides it.
+Agent 0.9.7 was seen to apply `data.json` from a locally mounted bundle; that has not been checked
+for a bundle pulled from a registry, so don't rely on it. A policy whose parameters are missing, or
+whose `require_<check>` switch is `false`, finds no violations, and the agent reports that as
+**satisfied**. The plugin README has a `policy_data` block with these defaults.
 
 ## Development
 
@@ -83,6 +85,10 @@ make build      # dist/bundle.tar.gz
 
 CI also runs [Regal](https://docs.styra.com/regal) with the shared CCF config from
 `compliance-framework/workflows`.
+
+Test files ship in the bundle and the agent compiles them with its embedded OPA (1.14.1 in agent
+0.9.1), which can be older than the CLI. A test file it can't type-check stops the whole bundle from
+loading. Assert with `count(violations) == 1` and `violations[{...}]`, not `violations == {{...}: true}`.
 
 ## Releasing
 
