@@ -25,7 +25,8 @@ test_violation_when_ingress_all if {
 		with data.require_restricted_ingress as true
 		with data.allowed_ingress_settings as allowed
 		with data.ingress_exempt_service_label_keys as ["public-endpoint"]
-	violations == {{"id": "ingress_not_restricted", "ingress": "INGRESS_TRAFFIC_ALL"}: true}
+	count(violations) == 1
+	violations[{"id": "ingress_not_restricted", "ingress": "INGRESS_TRAFFIC_ALL"}]
 }
 
 # Unset ingress serves all traffic, so it fails as INGRESS_TRAFFIC_ALL.
@@ -34,7 +35,8 @@ test_violation_when_ingress_absent if {
 		with data.require_restricted_ingress as true
 		with data.allowed_ingress_settings as allowed
 		with data.ingress_exempt_service_label_keys as ["public-endpoint"]
-	violations == {{"id": "ingress_not_restricted", "ingress": "INGRESS_TRAFFIC_ALL"}: true}
+	count(violations) == 1
+	violations[{"id": "ingress_not_restricted", "ingress": "INGRESS_TRAFFIC_ALL"}]
 }
 
 # Boundary: the allowed list decides. A value on the list passes; the same

@@ -21,7 +21,8 @@ test_violation_when_scoped_service_has_no_cmek if {
 	violations := cloudrun_require_cmek_for_scoped_services.violation with input as service(false, {"privacy": "pii"})
 		with data.require_cmek_for_all as false
 		with data.cmek_required_service_label_keys as ["confidential", "privacy"]
-	violations == {{"id": "service_cmek_required"}: true}
+	count(violations) == 1
+	violations[{"id": "service_cmek_required"}]
 }
 
 # An absent uses_cmek field reads as no CMEK.
@@ -45,7 +46,8 @@ test_violation_when_required_for_all if {
 	violations := cloudrun_require_cmek_for_scoped_services.violation with input as service(false, {})
 		with data.require_cmek_for_all as true
 		with data.cmek_required_service_label_keys as []
-	violations == {{"id": "service_cmek_required"}: true}
+	count(violations) == 1
+	violations[{"id": "service_cmek_required"}]
 }
 
 test_policy_result_metadata_present if {

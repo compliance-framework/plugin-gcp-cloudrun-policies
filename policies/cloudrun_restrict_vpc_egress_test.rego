@@ -21,7 +21,8 @@ test_violation_when_private_ranges_only if {
 	violations := cloudrun_restrict_vpc_egress.violation with input as service(true, "PRIVATE_RANGES_ONLY")
 		with data.require_restricted_vpc_egress as true
 		with data.allowed_vpc_egress_settings as ["ALL_TRAFFIC"]
-	violations == {{"id": "vpc_egress_not_allowed", "egress": "PRIVATE_RANGES_ONLY"}: true}
+	count(violations) == 1
+	violations[{"id": "vpc_egress_not_allowed", "egress": "PRIVATE_RANGES_ONLY"}]
 }
 
 # An unset egress on a VPC-attached service reads as PRIVATE_RANGES_ONLY.
@@ -29,7 +30,8 @@ test_violation_when_egress_absent if {
 	violations := cloudrun_restrict_vpc_egress.violation with input as {"service": {"name": "api"}, "service_context": {"current": {"vpc_access_configured": true}}}
 		with data.require_restricted_vpc_egress as true
 		with data.allowed_vpc_egress_settings as ["ALL_TRAFFIC"]
-	violations == {{"id": "vpc_egress_not_allowed", "egress": "PRIVATE_RANGES_ONLY"}: true}
+	count(violations) == 1
+	violations[{"id": "vpc_egress_not_allowed", "egress": "PRIVATE_RANGES_ONLY"}]
 }
 
 # A service with no VPC access is out of scope for this check.

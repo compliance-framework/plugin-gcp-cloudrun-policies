@@ -25,10 +25,9 @@ test_violation_when_public_iam_member if {
 	violations := cloudrun_deny_public_invoker.violation with input as service(["allAuthenticatedUsers", "allUsers"], false, {})
 		with data.require_non_public_invoker as true
 		with data.public_invoker_exempt_service_label_keys as ["public-endpoint"]
-	violations == {
-		{"id": "public_iam_member", "member": "allAuthenticatedUsers"}: true,
-		{"id": "public_iam_member", "member": "allUsers"}: true,
-	}
+	count(violations) == 2
+	violations[{"id": "public_iam_member", "member": "allAuthenticatedUsers"}]
+	violations[{"id": "public_iam_member", "member": "allUsers"}]
 }
 
 # Turning the IAM invoker check off makes the service public without any binding.
@@ -36,7 +35,8 @@ test_violation_when_invoker_iam_disabled if {
 	violations := cloudrun_deny_public_invoker.violation with input as service([], true, {})
 		with data.require_non_public_invoker as true
 		with data.public_invoker_exempt_service_label_keys as ["public-endpoint"]
-	violations == {{"id": "invoker_iam_disabled"}: true}
+	count(violations) == 1
+	violations[{"id": "invoker_iam_disabled"}]
 }
 
 # Missing IAM data and flags read as not public.

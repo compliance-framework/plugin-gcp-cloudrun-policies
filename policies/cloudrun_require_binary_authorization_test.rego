@@ -24,7 +24,8 @@ test_violation_when_not_enforced if {
 	violations := cloudrun_require_binary_authorization.violation with input as service(false, false, {"production": ""})
 		with data.require_binary_authorization_for_all as false
 		with data.binary_authorization_required_service_label_keys as ["production"]
-	violations == {{"id": "binauthz_not_enforced"}: true}
+	count(violations) == 1
+	violations[{"id": "binauthz_not_enforced"}]
 }
 
 # A breakglass deployment is reported even though a policy is set.
@@ -32,7 +33,8 @@ test_violation_when_breakglass_used if {
 	violations := cloudrun_require_binary_authorization.violation with input as service(true, true, {"production": ""})
 		with data.require_binary_authorization_for_all as false
 		with data.binary_authorization_required_service_label_keys as ["production"]
-	violations == {{"id": "binauthz_breakglass_used"}: true}
+	count(violations) == 1
+	violations[{"id": "binauthz_breakglass_used"}]
 }
 
 # Absent fields read as not enforced and no breakglass.
@@ -40,7 +42,8 @@ test_violation_when_fields_absent if {
 	violations := cloudrun_require_binary_authorization.violation with input as {"service": {"name": "api"}, "service_context": {"current": {}, "labels": {"production": ""}}}
 		with data.require_binary_authorization_for_all as false
 		with data.binary_authorization_required_service_label_keys as ["production"]
-	violations == {{"id": "binauthz_not_enforced"}: true}
+	count(violations) == 1
+	violations[{"id": "binauthz_not_enforced"}]
 }
 
 # A service without a scoping label is not in scope.
@@ -56,7 +59,8 @@ test_violation_when_required_for_all if {
 	violations := cloudrun_require_binary_authorization.violation with input as service(false, false, {})
 		with data.require_binary_authorization_for_all as true
 		with data.binary_authorization_required_service_label_keys as []
-	violations == {{"id": "binauthz_not_enforced"}: true}
+	count(violations) == 1
+	violations[{"id": "binauthz_not_enforced"}]
 }
 
 test_policy_result_metadata_present if {

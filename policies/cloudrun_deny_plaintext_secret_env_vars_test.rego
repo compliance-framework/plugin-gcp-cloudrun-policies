@@ -27,10 +27,9 @@ test_violation_when_secret_env_var_is_plaintext if {
 	])
 		with data.require_secret_manager_for_secret_env_vars as true
 		with data.secret_env_var_name_patterns as patterns
-	violations == {
-		{"id": "plaintext_secret_env_var", "container": "app", "name": "DB_PASSWORD"}: true,
-		{"id": "plaintext_secret_env_var", "container": "sidecar", "name": "stripe_api_key"}: true,
-	}
+	count(violations) == 2
+	violations[{"id": "plaintext_secret_env_var", "container": "app", "name": "DB_PASSWORD"}]
+	violations[{"id": "plaintext_secret_env_var", "container": "sidecar", "name": "stripe_api_key"}]
 }
 
 # No literal env vars at all, or the field absent, passes.

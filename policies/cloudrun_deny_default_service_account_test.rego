@@ -23,7 +23,8 @@ test_violation_when_service_account_empty if {
 	violations := cloudrun_deny_default_service_account.violation with input as service("")
 		with data.require_dedicated_service_account as true
 		with data.default_service_account_patterns as patterns
-	violations == {{"id": "default_service_account", "service_account": "project-default"}: true}
+	count(violations) == 1
+	violations[{"id": "default_service_account", "service_account": "project-default"}]
 }
 
 # An absent service account field also means the project default.
@@ -40,7 +41,8 @@ test_violation_when_compute_default_service_account if {
 	violations := cloudrun_deny_default_service_account.violation with input as service(sa)
 		with data.require_dedicated_service_account as true
 		with data.default_service_account_patterns as patterns
-	violations == {{"id": "default_service_account", "service_account": sa}: true}
+	count(violations) == 1
+	violations[{"id": "default_service_account", "service_account": sa}]
 }
 
 # Boundary: the pattern is anchored, so a dedicated account whose name merely
