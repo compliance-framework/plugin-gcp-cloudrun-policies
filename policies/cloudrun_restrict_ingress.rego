@@ -1,29 +1,29 @@
 # METADATA
-# title: Cloud Run service ingress should be restricted to allowed sources
-# description: Cloud Run services should accept traffic only from the ingress sources the organization allows, such as internal traffic or an internal load balancer, unless the service carries an exemption label. An unset ingress setting serves all traffic and fails.
+# title: Cloud Run service ingress should be limited to allowed settings
+# description: Cloud Run services should accept requests only from the ingress sources the organization allows. An unset ingress setting counts as INGRESS_TRAFFIC_ALL, the API default, which accepts requests from the whole internet. Services with an ingress exemption label are skipped.
 # custom:
 #   controls:
-#     - cis-controls-v8-4.1
-#     - cis-controls-v8-4.2
-#     - cis-controls-v8-12.2
-#     - cis-controls-v8-13.4
-#     - cis-controls-v8-13.7
-#     - cis-controls-v8-16.11
+#     - "4.1"
+#     - "4.2"
+#     - "12.2"
+#     - "13.4"
+#     - "13.7"
+#     - "16.11"
 #   schedule: "0 */6 * * *"
 package compliance_framework.cloudrun_restrict_ingress
 
 import rego.v1
 
-title := "Cloud Run service ingress should be restricted to allowed sources"
+title := "Cloud Run service ingress should be limited to allowed settings"
 
-description := "Cloud Run services should accept traffic only from the ingress sources the organization allows, such as internal traffic or an internal load balancer, unless the service carries an exemption label. An unset ingress setting serves all traffic and fails."
+description := "Cloud Run services should accept requests only from the ingress sources the organization allows. An unset ingress setting counts as INGRESS_TRAFFIC_ALL, the API default, which accepts requests from the whole internet. Services with an ingress exemption label are skipped."
 
 risk_templates := [{
-	"name": "Cloud Run service ingress not restricted",
+	"name": "Cloud Run ingress not restricted",
 	"title": "Cloud Run service network exposure risk",
-	"statement": "The service accepts traffic from sources the organization does not allow, such as the public internet, which widens its attack surface beyond its intended callers.",
-	"likelihood_hint": "medium",
-	"impact_hint": "high",
+	"statement": "The service accepts requests from network sources the organization does not allow, so attackers can reach it directly and bypass the load balancer, web application firewall or network perimeter meant to protect it.",
+	"likelihood_hint": "high",
+	"impact_hint": "medium",
 	"violation_ids": ["ingress_not_restricted"],
 	"threat_refs": [{
 		"system": "https://cwe.mitre.org",
@@ -32,38 +32,45 @@ risk_templates := [{
 		"url": "https://cwe.mitre.org/data/definitions/668.html",
 	}],
 	"remediation": {
-		"title": "Restrict the service's ingress setting",
-		"description": "Set the service's ingress to internal, or internal and Cloud Load Balancing, and route public traffic through a load balancer. If the service is meant to be public, add the exemption label.",
+		"title": "Set the service's ingress to an allowed setting",
+		"description": "Change the ingress setting on the service itself to internal, or to internal and Cloud Load Balancing when external users reach it through a load balancer.",
 		"tasks": [
-			{"title": "Decide whether the service must be reachable from the internet"},
-			{"title": "Set ingress to internal or internal-and-cloud-load-balancing"},
-			{"title": "For an intentionally public service, add an exemption label key from ingress_exempt_service_label_keys"},
+			{"title": "Identify who calls the service and from which networks"},
+			{"title": "Put an external Application Load Balancer in front of the service if internet users need it"},
+			{"title": "Set the service's ingress to one of the settings in allowed_ingress_settings"},
+			{"title": "If direct internet access is approved, record the approval and add an ingress exemption label to the service"},
 			{"title": "Re-run policy evaluation to confirm the setting"},
 		],
 	},
 }]
 
-service_context := object.get(input, "service_context", {})
+current := object.get(input, ["service_context", "current"], {})
 
-current := object.get(service_context, "current", {})
+labels := object.get(input, ["service_context", "labels"], {})
 
-labels := object.get(service_context, "labels", {})
+unset_ingress_settings := {"", "INGRESS_TRAFFIC_UNSPECIFIED"}
 
-# An unset ingress setting serves all traffic.
-default ingress := "INGRESS_TRAFFIC_ALL"
+configured_ingress := object.get(current, "ingress", "")
 
-ingress := value if {
-	value := object.get(current, "ingress", "")
-	value != ""
-}
+effective_ingress := configured_ingress if not configured_ingress in unset_ingress_settings
+
+# The API default when ingress is not set.
+effective_ingress := "INGRESS_TRAFFIC_ALL" if configured_ingress in unset_ingress_settings
 
 exempt if {
 	some key in data.ingress_exempt_service_label_keys # regal ignore:unresolved-reference
-	object.get(labels, key, null) != null
+	key in object.keys(labels)
 }
 
-violation[{"id": "ingress_not_restricted", "ingress": ingress}] if {
-	data.require_restricted_ingress == true # regal ignore:unresolved-reference
+skip_reason := "Ingress check is disabled" if data.require_restricted_ingress == false # regal ignore:unresolved-reference
+
+skip_reason := "Service is exempt from the ingress check by label" if {
+	data.require_restricted_ingress # regal ignore:unresolved-reference
+	exempt
+}
+
+violation[{"id": "ingress_not_restricted", "ingress": effective_ingress}] if {
+	data.require_restricted_ingress # regal ignore:unresolved-reference
 	not exempt
-	not ingress in data.allowed_ingress_settings # regal ignore:unresolved-reference
+	not effective_ingress in data.allowed_ingress_settings # regal ignore:unresolved-reference
 }

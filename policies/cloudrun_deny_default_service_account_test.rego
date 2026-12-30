@@ -1,77 +1,82 @@
-package compliance_framework.cloudrun_deny_default_service_account_test
+package compliance_framework.cloudrun_deny_default_service_account
 
-import data.compliance_framework.cloudrun_deny_default_service_account
 import rego.v1
 
-patterns := ["-compute@developer\\.gserviceaccount\\.com$", "@appspot\\.gserviceaccount\\.com$"]
+# A service with a dedicated service account.
+compliant_current := {"service_account": "orders@example.iam.gserviceaccount.com"}
 
-service(service_account) := {
-	"service": {"name": "api"},
-	"service_context": {"current": {"service_account": service_account}},
+service(fields, labels) := {"service_context": {
+	"current": object.union(compliant_current, fields),
+	"labels": labels,
+}}
+
+# The same service with one field missing from the summary.
+service_without(field, labels) := {"service_context": {
+	"current": object.remove(compliant_current, [field]),
+	"labels": labels,
+}}
+
+test_no_violation_when_service_account_is_dedicated if {
+	violation == {} with input as service({}, {})
+	not skip_reason with input as service({}, {})
 }
 
-# A dedicated service account passes.
-test_no_violation_when_dedicated_service_account if {
-	violations := cloudrun_deny_default_service_account.violation with input as service("api@project-a.iam.gserviceaccount.com")
-		with data.require_dedicated_service_account as true
-		with data.default_service_account_patterns as patterns
-	violations == {}
+test_violation_when_service_account_is_a_default_one if {
+	every account in ["123456789-compute@developer.gserviceaccount.com", "example@appspot.gserviceaccount.com"] {
+		violations := violation with input as service({"service_account": account}, {})
+		count(violations) == 1
+		violations[{"id": "default_service_account", "service_account": account}]
+	}
 }
 
-# An empty service account means the project default.
-test_violation_when_service_account_empty if {
-	violations := cloudrun_deny_default_service_account.violation with input as service("")
-		with data.require_dedicated_service_account as true
-		with data.default_service_account_patterns as patterns
+test_violation_when_service_account_is_unset if {
+	violations := violation with input as service({"service_account": ""}, {})
 	count(violations) == 1
 	violations[{"id": "default_service_account", "service_account": "project-default"}]
 }
 
-# An absent service account field also means the project default.
-test_violation_when_service_account_absent if {
-	violations := cloudrun_deny_default_service_account.violation with input as {"service": {"name": "api"}, "service_context": {"current": {}}}
-		with data.require_dedicated_service_account as true
-		with data.default_service_account_patterns as patterns
+test_violation_when_service_account_field_is_absent if {
+	violations := violation with input as service_without("service_account", {})
+	count(violations) == 1
+	violations[{"id": "default_service_account", "service_account": "project-default"}]
+	not skip_reason with input as service_without("service_account", {})
+}
+
+test_violation_when_account_matches_several_patterns if {
+	violations := violation with input as service({}, {})
+		with data.default_service_account_patterns as ["^orders@", "gserviceaccount"]
+	count(violations) == 1
+	violations[{"id": "default_service_account", "service_account": "orders@example.iam.gserviceaccount.com"}]
+}
+
+test_no_violation_when_account_matches_no_configured_pattern if {
+	violation == {} with input as service({"service_account": "1-compute@developer.gserviceaccount.com"}, {})
+		with data.default_service_account_patterns as ["^shared-"]
+}
+
+test_violation_when_unset_and_there_are_no_patterns if {
+	violations := violation with input as service({"service_account": ""}, {})
+		with data.default_service_account_patterns as []
 	count(violations) == 1
 }
 
-# The Compute Engine default service account, named explicitly, is reported.
-test_violation_when_compute_default_service_account if {
-	sa := "123456789-compute@developer.gserviceaccount.com"
-	violations := cloudrun_deny_default_service_account.violation with input as service(sa)
-		with data.require_dedicated_service_account as true
-		with data.default_service_account_patterns as patterns
-	count(violations) == 1
-	violations[{"id": "default_service_account", "service_account": sa}]
-}
-
-# Boundary: the pattern is anchored, so a dedicated account whose name merely
-# contains "compute" is not reported, and the patterns come from data.
-test_patterns_come_from_data if {
-	not_default := cloudrun_deny_default_service_account.violation with input as service("compute-jobs@project-a.iam.gserviceaccount.com")
-		with data.require_dedicated_service_account as true
-		with data.default_service_account_patterns as patterns
-	not_default == {}
-	custom := cloudrun_deny_default_service_account.violation with input as service("shared@project-a.iam.gserviceaccount.com")
-		with data.require_dedicated_service_account as true
-		with data.default_service_account_patterns as ["^shared@"]
-	count(custom) == 1
-}
-
-# The check can be switched off through policy data.
-test_no_violation_when_check_disabled if {
-	violations := cloudrun_deny_default_service_account.violation with input as service("")
+test_no_violation_when_check_is_disabled if {
+	violation == {} with input as service({"service_account": ""}, {})
 		with data.require_dedicated_service_account as false
-		with data.default_service_account_patterns as patterns
-	violations == {}
+	skip_reason == "Default service account check is disabled" with input as service({"service_account": ""}, {})
+		with data.require_dedicated_service_account as false
 }
 
 test_policy_result_metadata_present if {
-	cloudrun_deny_default_service_account.title != ""
-	cloudrun_deny_default_service_account.description != ""
+	title != ""
+	description != ""
 }
 
 test_risk_template_maps_to_violation if {
-	template := cloudrun_deny_default_service_account.risk_templates[0]
-	template.violation_ids == ["default_service_account"]
+	produced := {v.id | some v, _ in violation} with input as service({"service_account": ""}, {})
+	mapped := {id |
+		some template in risk_templates
+		some id in template.violation_ids
+	}
+	produced == mapped
 }

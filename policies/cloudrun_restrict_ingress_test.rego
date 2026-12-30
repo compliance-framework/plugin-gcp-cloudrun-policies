@@ -1,83 +1,110 @@
-package compliance_framework.cloudrun_restrict_ingress_test
+package compliance_framework.cloudrun_restrict_ingress
 
-import data.compliance_framework.cloudrun_restrict_ingress
 import rego.v1
 
-allowed := ["INGRESS_TRAFFIC_INTERNAL_ONLY", "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER", "INGRESS_TRAFFIC_NONE"]
+# An internal-only service.
+compliant_current := {"ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY"}
 
-service(ingress, labels) := {
-	"service": {"name": "api"},
-	"service_context": {"current": {"ingress": ingress}, "labels": labels},
+service(fields, labels) := {"service_context": {
+	"current": object.union(compliant_current, fields),
+	"labels": labels,
+}}
+
+# The same service with one field missing from the summary.
+service_without(field, labels) := {"service_context": {
+	"current": object.remove(compliant_current, [field]),
+	"labels": labels,
+}}
+
+test_no_violation_when_ingress_is_allowed_by_default if {
+	every ingress in ["INGRESS_TRAFFIC_INTERNAL_ONLY", "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER", "INGRESS_TRAFFIC_NONE"] {
+		violation == {} with input as service({"ingress": ingress}, {})
+		not skip_reason with input as service({"ingress": ingress}, {})
+	}
 }
 
-# An internal-only service passes.
-test_no_violation_when_ingress_internal if {
-	violations := cloudrun_restrict_ingress.violation with input as service("INGRESS_TRAFFIC_INTERNAL_ONLY", {})
-		with data.require_restricted_ingress as true
-		with data.allowed_ingress_settings as allowed
-		with data.ingress_exempt_service_label_keys as ["public-endpoint"]
-	violations == {}
-}
-
-# A service open to all traffic is reported with its setting.
-test_violation_when_ingress_all if {
-	violations := cloudrun_restrict_ingress.violation with input as service("INGRESS_TRAFFIC_ALL", {})
-		with data.require_restricted_ingress as true
-		with data.allowed_ingress_settings as allowed
-		with data.ingress_exempt_service_label_keys as ["public-endpoint"]
+test_violation_when_ingress_allows_all_traffic if {
+	violations := violation with input as service({"ingress": "INGRESS_TRAFFIC_ALL"}, {})
 	count(violations) == 1
 	violations[{"id": "ingress_not_restricted", "ingress": "INGRESS_TRAFFIC_ALL"}]
 }
 
-# Unset ingress serves all traffic, so it fails as INGRESS_TRAFFIC_ALL.
-test_violation_when_ingress_absent if {
-	violations := cloudrun_restrict_ingress.violation with input as {"service": {"name": "api"}, "service_context": {"current": {}}}
-		with data.require_restricted_ingress as true
-		with data.allowed_ingress_settings as allowed
-		with data.ingress_exempt_service_label_keys as ["public-endpoint"]
+test_violation_when_ingress_is_unset if {
+	every ingress in ["", "INGRESS_TRAFFIC_UNSPECIFIED"] {
+		violations := violation with input as service({"ingress": ingress}, {})
+		count(violations) == 1
+		violations[{"id": "ingress_not_restricted", "ingress": "INGRESS_TRAFFIC_ALL"}]
+	}
+}
+
+test_violation_when_ingress_field_is_absent if {
+	violations := violation with input as service_without("ingress", {})
+	count(violations) == 1
+	violations[{"id": "ingress_not_restricted", "ingress": "INGRESS_TRAFFIC_ALL"}]
+	not skip_reason with input as service_without("ingress", {})
+}
+
+test_violation_when_input_has_no_service_context if {
+	violations := violation with input as {}
 	count(violations) == 1
 	violations[{"id": "ingress_not_restricted", "ingress": "INGRESS_TRAFFIC_ALL"}]
 }
 
-# Boundary: the allowed list decides. A value on the list passes; the same
-# value fails once it is taken off.
-test_allowed_list_is_respected if {
-	on_list := cloudrun_restrict_ingress.violation with input as service("INGRESS_TRAFFIC_ALL", {})
-		with data.require_restricted_ingress as true
-		with data.allowed_ingress_settings as ["INGRESS_TRAFFIC_ALL"]
-		with data.ingress_exempt_service_label_keys as []
-	on_list == {}
-	off_list := cloudrun_restrict_ingress.violation with input as service("INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER", {})
-		with data.require_restricted_ingress as true
+test_violation_when_ingress_is_removed_from_allowed_settings if {
+	violations := violation with input as service({"ingress": "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"}, {})
 		with data.allowed_ingress_settings as ["INGRESS_TRAFFIC_INTERNAL_ONLY"]
-		with data.ingress_exempt_service_label_keys as []
-	count(off_list) == 1
+	count(violations) == 1
+	violations[{"id": "ingress_not_restricted", "ingress": "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"}]
 }
 
-# A service with an exemption label key passes, even with an empty value.
-test_no_violation_when_exempt_label_present if {
-	violations := cloudrun_restrict_ingress.violation with input as service("INGRESS_TRAFFIC_ALL", {"public-endpoint": ""})
-		with data.require_restricted_ingress as true
-		with data.allowed_ingress_settings as allowed
-		with data.ingress_exempt_service_label_keys as ["public-endpoint"]
+test_violation_when_no_ingress_setting_is_allowed if {
+	violations := violation with input as service({}, {}) with data.allowed_ingress_settings as []
+	count(violations) == 1
+}
+
+test_no_violation_when_unset_ingress_and_all_traffic_is_allowed if {
+	violations := violation with input as service({"ingress": ""}, {})
+		with data.allowed_ingress_settings as ["INGRESS_TRAFFIC_ALL"]
 	violations == {}
 }
 
-# The check can be switched off through policy data.
-test_no_violation_when_check_disabled if {
-	violations := cloudrun_restrict_ingress.violation with input as service("INGRESS_TRAFFIC_ALL", {})
+test_no_violation_when_check_is_disabled if {
+	violation == {} with input as service({"ingress": "INGRESS_TRAFFIC_ALL"}, {})
 		with data.require_restricted_ingress as false
-		with data.allowed_ingress_settings as allowed
-		with data.ingress_exempt_service_label_keys as ["public-endpoint"]
-	violations == {}
+	skip_reason == "Ingress check is disabled" with input as service({"ingress": "INGRESS_TRAFFIC_ALL"}, {})
+		with data.require_restricted_ingress as false
+}
+
+test_no_violation_when_service_is_exempt if {
+	exempt_service := service({"ingress": "INGRESS_TRAFFIC_ALL"}, {"public-endpoint": ""})
+	violation == {} with input as exempt_service
+	skip_reason == "Service is exempt from the ingress check by label" with input as exempt_service
+}
+
+test_no_violation_when_service_is_exempt_and_check_is_disabled if {
+	exempt_service := service({"ingress": "INGRESS_TRAFFIC_ALL"}, {"public-endpoint": "true"})
+	violation == {} with input as exempt_service with data.require_restricted_ingress as false
+	skip_reason == "Ingress check is disabled" with input as exempt_service
+		with data.require_restricted_ingress as false
+}
+
+test_violation_when_label_is_not_an_exemption if {
+	labelled := service({"ingress": "INGRESS_TRAFFIC_ALL"}, {"public-endpoint": "true"})
+	violations := violation with input as labelled with data.ingress_exempt_service_label_keys as []
+	count(violations) == 1
+	not skip_reason with input as labelled with data.ingress_exempt_service_label_keys as []
 }
 
 test_policy_result_metadata_present if {
-	cloudrun_restrict_ingress.title != ""
-	cloudrun_restrict_ingress.description != ""
+	title != ""
+	description != ""
 }
 
 test_risk_template_maps_to_violation if {
-	template := cloudrun_restrict_ingress.risk_templates[0]
-	template.violation_ids == ["ingress_not_restricted"]
+	produced := {v.id | some v, _ in violation} with input as service({"ingress": "INGRESS_TRAFFIC_ALL"}, {})
+	mapped := {id |
+		some template in risk_templates
+		some id in template.violation_ids
+	}
+	produced == mapped
 }

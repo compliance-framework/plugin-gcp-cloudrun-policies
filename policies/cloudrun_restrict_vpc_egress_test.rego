@@ -1,69 +1,97 @@
-package compliance_framework.cloudrun_restrict_vpc_egress_test
+package compliance_framework.cloudrun_restrict_vpc_egress
 
-import data.compliance_framework.cloudrun_restrict_vpc_egress
 import rego.v1
 
-service(configured, egress) := {
-	"service": {"name": "api"},
-	"service_context": {"current": {"vpc_access_configured": configured, "vpc_egress": egress}},
+# A service that sends all its egress through the VPC.
+compliant_current := {"vpc_access_configured": true, "vpc_egress": "ALL_TRAFFIC"}
+
+service(fields, labels) := {"service_context": {
+	"current": object.union(compliant_current, fields),
+	"labels": labels,
+}}
+
+# The same service with one field missing from the summary.
+service_without(field, labels) := {"service_context": {
+	"current": object.remove(compliant_current, [field]),
+	"labels": labels,
+}}
+
+test_no_violation_when_all_traffic_uses_the_vpc if {
+	violation == {} with input as service({}, {})
+	not skip_reason with input as service({}, {})
 }
 
-# A VPC-attached service sending all traffic through the VPC passes.
-test_no_violation_when_all_traffic if {
-	violations := cloudrun_restrict_vpc_egress.violation with input as service(true, "ALL_TRAFFIC")
-		with data.require_restricted_vpc_egress as true
-		with data.allowed_vpc_egress_settings as ["ALL_TRAFFIC"]
-	violations == {}
+test_violation_when_only_private_ranges_use_the_vpc if {
+	violations := violation with input as service({"vpc_egress": "PRIVATE_RANGES_ONLY"}, {})
+	count(violations) == 1
+	violations[{"id": "vpc_egress_not_allowed", "egress": "PRIVATE_RANGES_ONLY"}]
+	not skip_reason with input as service({"vpc_egress": "PRIVATE_RANGES_ONLY"}, {})
 }
 
-# A VPC-attached service routing only private ranges is reported.
-test_violation_when_private_ranges_only if {
-	violations := cloudrun_restrict_vpc_egress.violation with input as service(true, "PRIVATE_RANGES_ONLY")
-		with data.require_restricted_vpc_egress as true
-		with data.allowed_vpc_egress_settings as ["ALL_TRAFFIC"]
+test_violation_when_egress_is_unset if {
+	every egress in ["", "VPC_EGRESS_UNSPECIFIED"] {
+		violations := violation with input as service({"vpc_egress": egress}, {})
+		count(violations) == 1
+		violations[{"id": "vpc_egress_not_allowed", "egress": "PRIVATE_RANGES_ONLY"}]
+	}
+}
+
+test_violation_when_egress_field_is_absent if {
+	violations := violation with input as service_without("vpc_egress", {})
 	count(violations) == 1
 	violations[{"id": "vpc_egress_not_allowed", "egress": "PRIVATE_RANGES_ONLY"}]
 }
 
-# An unset egress on a VPC-attached service reads as PRIVATE_RANGES_ONLY.
-test_violation_when_egress_absent if {
-	violations := cloudrun_restrict_vpc_egress.violation with input as {"service": {"name": "api"}, "service_context": {"current": {"vpc_access_configured": true}}}
-		with data.require_restricted_vpc_egress as true
-		with data.allowed_vpc_egress_settings as ["ALL_TRAFFIC"]
+test_violation_when_vpc_access_field_is_absent if {
+	violations := violation with input as {"service_context": {"current": {}, "labels": {}}}
 	count(violations) == 1
 	violations[{"id": "vpc_egress_not_allowed", "egress": "PRIVATE_RANGES_ONLY"}]
+	not skip_reason with input as {"service_context": {"current": {}, "labels": {}}}
 }
 
-# A service with no VPC access is out of scope for this check.
-test_no_violation_when_no_vpc_access if {
-	violations := cloudrun_restrict_vpc_egress.violation with input as service(false, "")
-		with data.require_restricted_vpc_egress as true
-		with data.allowed_vpc_egress_settings as ["ALL_TRAFFIC"]
-	violations == {}
+test_no_violation_when_service_has_no_vpc_access if {
+	detached := service({"vpc_access_configured": false, "vpc_egress": ""}, {})
+	violation == {} with input as detached
+	skip_reason == "Service has no VPC access" with input as detached
 }
 
-# Boundary: the allowed list decides.
-test_allowed_list_is_respected if {
-	violations := cloudrun_restrict_vpc_egress.violation with input as service(true, "PRIVATE_RANGES_ONLY")
-		with data.require_restricted_vpc_egress as true
-		with data.allowed_vpc_egress_settings as ["ALL_TRAFFIC", "PRIVATE_RANGES_ONLY"]
-	violations == {}
+test_no_violation_when_private_ranges_are_allowed if {
+	every egress in ["PRIVATE_RANGES_ONLY", ""] {
+		violation == {} with input as service({"vpc_egress": egress}, {})
+			with data.allowed_vpc_egress_settings as ["PRIVATE_RANGES_ONLY"]
+	}
 }
 
-# The check can be switched off through policy data.
-test_no_violation_when_check_disabled if {
-	violations := cloudrun_restrict_vpc_egress.violation with input as service(true, "PRIVATE_RANGES_ONLY")
+test_violation_when_no_egress_setting_is_allowed if {
+	violations := violation with input as service({}, {}) with data.allowed_vpc_egress_settings as []
+	count(violations) == 1
+	violations[{"id": "vpc_egress_not_allowed", "egress": "ALL_TRAFFIC"}]
+}
+
+test_no_violation_when_check_is_disabled if {
+	violation == {} with input as service({"vpc_egress": ""}, {})
 		with data.require_restricted_vpc_egress as false
-		with data.allowed_vpc_egress_settings as ["ALL_TRAFFIC"]
-	violations == {}
+	skip_reason == "VPC egress check is disabled" with input as service({"vpc_egress": ""}, {})
+		with data.require_restricted_vpc_egress as false
+}
+
+test_no_violation_when_check_is_disabled_and_service_has_no_vpc_access if {
+	detached := service({"vpc_access_configured": false}, {})
+	violation == {} with input as detached with data.require_restricted_vpc_egress as false
+	skip_reason == "VPC egress check is disabled" with input as detached
+		with data.require_restricted_vpc_egress as false
 }
 
 test_policy_result_metadata_present if {
-	cloudrun_restrict_vpc_egress.title != ""
-	cloudrun_restrict_vpc_egress.description != ""
+	title != ""
+	description != ""
 }
 
 test_risk_template_maps_to_violation if {
-	template := cloudrun_restrict_vpc_egress.risk_templates[0]
-	template.violation_ids == ["vpc_egress_not_allowed"]
+	produced := {v.id | some v, _ in violation} with input as service({"vpc_egress": "PRIVATE_RANGES_ONLY"}, {})
+	mapped := {id |
+		some template in risk_templates
+		some id in template.violation_ids
+	}
+	produced == mapped
 }
